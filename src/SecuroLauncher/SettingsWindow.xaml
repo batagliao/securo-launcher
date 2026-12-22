@@ -1,0 +1,58 @@
+<Window x:Class="SecuroLauncher.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Securo Launcher Settings" Width="515" Height="575"
+        MinWidth="460" MinHeight="420" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Window.Resources>
+        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinHeight" Value="28" />
+        </Style>
+        <Style TargetType="Label" BasedOn="{StaticResource {x:Type Label}}">
+            <Setter Property="Padding" Value="0,10,0,4" />
+        </Style>
+        <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="Margin" Value="0,7,0,0" />
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="22">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Cancel" IsCancel="True" Padding="14,5" />
+            <Button Content="Save settings" IsDefault="True" Click="Save_Click" Margin="8,0,0,0" Padding="14,5" />
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,8,0">
+                <Label Content="Existing Securo folder (blank for managed deployment)" Target="{Binding ElementName=Folder}" />
+                <DockPanel>
+                    <Button Content="Browse…" DockPanel.Dock="Right" Margin="8,0,0,0" Click="Browse_Click" />
+                    <TextBox x:Name="Folder" />
+                </DockPanel>
+                <Label Content="Compose filename (existing folder only)" Target="{Binding ElementName=ComposeFile}" />
+                <TextBox x:Name="ComposeFile" />
+                <Label Content="Compose project name (existing folder only, blank to detect)" Target="{Binding ElementName=ProjectName}" />
+                <TextBox x:Name="ProjectName" />
+                <Label Content="Application URL (managed default is http://localhost:3000)" Target="{Binding ElementName=ApplicationUrl}" />
+                <TextBox x:Name="ApplicationUrl" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <Label Content="Startup timeout (seconds)" Target="{Binding ElementName=StartupSeconds}" />
+                        <TextBox x:Name="StartupSeconds" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <Label Content="Shutdown grace per service (seconds)" Target="{Binding ElementName=ShutdownSeconds}" />
+                        <TextBox x:Name="ShutdownSeconds" />
+                    </StackPanel>
+                </Grid>
+                <CheckBox x:Name="AutoStart" Content="Start Securo when the launcher opens" />
+                <CheckBox x:Name="OpenBrowser" Content="Open Securo in the browser when ready" />
+                <CheckBox x:Name="StopOnClose" Content="Offer to stop Securo when closing the launcher" />
+                <CheckBox x:Name="StopDesktop" Content="Stop launcher-started Docker Desktop when idle" />
+                <CheckBox x:Name="DarkTheme" Content="Use dark theme" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

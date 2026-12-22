@@ -1,0 +1,56 @@
+<Window x:Class="SecuroLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SecuroLauncher"
+        Title="Securo Launcher" Width="580" Height="552"
+        MinWidth="490" MinHeight="420" WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="ShowWhenTrue" />
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="14,4" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid>
+            <StackPanel Margin="0,0,100,0">
+                <TextBlock Text="Securo" FontSize="30" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding ProjectDetails}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+            </StackPanel>
+            <Button Content="Settings" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    IsEnabled="{Binding CanEditSettings, RelativeSource={RelativeSource AncestorType=local:MainWindow}}"
+                    Click="Settings_Click" />
+        </Grid>
+        <StackPanel Grid.Row="1" Margin="0,22,0,16">
+            <TextBlock Text="{Binding Status}" FontSize="15" FontWeight="SemiBold"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <ProgressBar IsIndeterminate="{Binding Busy}" Height="4" Margin="0,10,0,0"
+                         Visibility="{Binding Busy, Converter={StaticResource ShowWhenTrue}}" />
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <Button Content="{Binding ToggleLabel}" Command="{Binding ToggleCommand}" />
+                <Button Content="Open Securo" Command="{Binding OpenCommand}" Margin="8,0,0,0" />
+                <Button Content="Cancel startup" Command="{Binding CancelCommand}" Margin="8,0,0,0" />
+            </StackPanel>
+        </StackPanel>
+        <ListView Grid.Row="2" ItemsSource="{Binding Services}" AutomationProperties.Name="Securo services">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Service" DisplayMemberBinding="{Binding Service}" Width="220" />
+                    <GridViewColumn Header="Status" DisplayMemberBinding="{Binding Status}" Width="190" />
+                </GridView>
+            </ListView.View>
+        </ListView>
+        <Expander Grid.Row="3" Header="Diagnostic log" Margin="0,14,0,0">
+            <TextBox Text="{Binding Logs, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" Height="115" Margin="0,8,0,0"
+                     FontFamily="Consolas" AutomationProperties.Name="Diagnostic log"
+                     TextChanged="Logs_TextChanged" />
+        </Expander>
+    </Grid>
+</Window>
