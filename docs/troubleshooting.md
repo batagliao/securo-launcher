@@ -15,6 +15,14 @@ Open **Diagnostic log** for launcher events. For individual container errors, op
 | Stop cannot verify shutdown | Check that the Docker engine is reachable and inspect the matching stack for paused services or orphaned containers from an older Compose configuration. |
 | Docker Desktop stays open | The launcher leaves it open when ownership or idleness cannot be established. Check unrelated containers, WSL distributions, Kubernetes, and Swarm. |
 
+## Securo update did not finish
+
+If the launcher shows a database backup path after an unsuccessful update, inspect the `migrate`, `backend`, and `db` services for the managed project in Docker Desktop. The launcher records the interrupted update under `%LOCALAPPDATA%\SecuroLauncher\deployment\release.json` and pauses regular startup. The named volumes, release configuration files, and PostgreSQL archive are available for recovery.
+
+The archive in `deployment\upgrade-backups` contains the Securo database as it existed before the update. Inspect and test restoration into a separate database with `pg_restore` before making changes to the original deployment. Attachments and other files remain in their existing Docker volumes.
+
+If preparation fails before any upgrade starts, correct the reported issue, then start the installed release or check for updates again.
+
 ## Existing container has a wide port binding
 
 Port bindings are set when Docker creates the container. To adopt an existing stack, keep the same Compose project, images, volumes, and frontend origin. Use a local Compose override to replace the wide mapping, then recreate the affected service. This is a one-time manual operation.

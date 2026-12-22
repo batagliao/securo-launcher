@@ -6,10 +6,10 @@ namespace SecuroLauncher.Core;
 
 public sealed record ServiceStatus(string Service, string Status);
 public sealed record ProjectStatus(string Name, Uri? Url, IReadOnlyList<ServiceStatus> Services,
-    bool Active, bool Ready, bool EngineAvailable = true);
+    bool Active, bool Ready, bool EngineAvailable = true, string? Notice = null);
 public sealed record StopResult(ProjectStatus Project, string Message);
 
-public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
+public sealed partial class SecuroLifecycle(IDockerCli docker, HttpClient http,
     Func<CancellationToken, Task<bool>> desktopCanStop, Func<bool> desktopProcessRunning,
     ManagedDeployment? managedDeployment = null)
 {
@@ -53,14 +53,7 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
                 "--no-recreate", "--no-build", "--pull", settings.UsesManagedCompose ? "missing" : "never"),
                 "Compose could not start Securo. Check Docker Desktop for registry download errors, occupied ports, or failed services.", ct);
 
-            progress.Report("Checking the Securo frontend and API…");
-            while (true)
-            {
-                var status = await ReadStatusAsync(project, ct);
-                if (status.Ready)
-                    return status;
-                await Task.Delay(TimeSpan.FromSeconds(2), ct);
-            }
+            return await WaitForReadyAsync(project, progress, ct);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -74,11 +67,14 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
+            var backup = settings.IsManaged && managedDeployment is not null
+                ? (await managedDeployment.ReadStateAsync(deadline.Token))?.PendingBackup : null;
+            var notice = backup is null ? null : $"A Securo update did not finish. Startup is paused. Database backup: {backup}";
             settings = await ResolveAsync(settings, allowDownload: false, deadline.Token);
             var project = await ReadProjectAsync(settings, forStartup: false, deadline.Token);
             if (!await EngineReadyAsync(deadline.Token))
                 return new ProjectStatus(project.Name, null, project.Services.Select(name =>
-                    new ServiceStatus(name, "Engine unavailable")).ToArray(), false, false, EngineAvailable: false);
+                    new ServiceStatus(name, "Engine unavailable")).ToArray(), false, false, EngineAvailable: false, Notice: notice);
 
             await CheckOwnershipAsync(project, await ProjectIdsAsync(project, all: true, deadline.Token), deadline.Token);
             try
@@ -90,7 +86,8 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
             {
                 project = project with { Url = null };
             }
-            return await ReadStatusAsync(project, deadline.Token);
+            var status = await ReadStatusAsync(project, deadline.Token);
+            return notice is null ? status : status with { Ready = false, Notice = notice };
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -227,6 +224,12 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
         var name = settings.ProjectName.Length == 0 ? null : settings.ProjectName;
         var json = await RequireAsync(Compose(settings, name, null, "config", "--format", "json"),
             "Compose could not read the production configuration. Check the filename, YAML, and Securo .env file.", token);
+        if (forStartup && settings.UsesManagedCompose)
+        {
+            using var model = JsonDocument.Parse(json);
+            if (!model.RootElement.TryGetProperty("services", out var services) || !HasPinnedImages(services))
+                throw new LauncherException("The managed release uses an unlocked container image or requires building an image.");
+        }
         var project = ComposeProject.Read(settings, json, forStartup);
         if (project.Override is not null)
             await RequireAsync(Compose(settings, project.Name, project.Override, "config", "--quiet"),
@@ -252,7 +255,11 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
             return;
         var output = await RequireAsync(Engine(["inspect", "--type", "container", "--format", OwnershipCheck, .. ids]),
             "Docker could not verify project ownership. Retry after other Docker commands finish.", token);
-        var expected = Path.Combine(project.Settings.InstallationDirectory, project.Settings.ComposeFile);
+        var expected = project.Settings.ComposePath;
+        var managedPath = Regex.Escape(Path.Combine(project.Settings.InstallationDirectory, "releases") +
+            Path.DirectorySeparatorChar);
+        var managedFile = @"\A" + managedPath + @"v\d+\.\d+\.\d+" +
+            Regex.Escape(Path.DirectorySeparatorChar + project.Settings.ComposeFile) + "(?:,|$)";
         var entries = Lines(output);
         if (entries.Length != ids.Length)
             throw new LauncherException("Docker returned incomplete project ownership information.");
@@ -261,10 +268,29 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
             using var labels = JsonDocument.Parse(entry);
             var directory = labels.RootElement[0].GetString();
             var files = labels.RootElement[1].GetString();
-            if (!string.Equals(directory, project.Settings.InstallationDirectory, StringComparison.OrdinalIgnoreCase) ||
-                files is null || !(files.Equals(expected, StringComparison.OrdinalIgnoreCase) ||
-                    files.StartsWith(expected + ",", StringComparison.OrdinalIgnoreCase)))
+            var allowed = files is not null && (MatchesFile(files, expected) ||
+                (project.Settings.UsesManagedCompose &&
+                    (MatchesFile(files, Path.Combine(project.Settings.InstallationDirectory, project.Settings.ComposeFile)) ||
+                        Regex.IsMatch(files, managedFile, RegexOptions.IgnoreCase))));
+            if (!string.Equals(directory, project.Settings.InstallationDirectory, StringComparison.OrdinalIgnoreCase) || !allowed)
                 throw new LauncherException("The project name matches containers from a different Compose installation. Verify the folder, Compose filename, and project name.");
+        }
+    }
+
+    private static bool MatchesFile(string files, string expected) =>
+        files.Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+        files.StartsWith(expected + ",", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<ProjectStatus> WaitForReadyAsync(ComposeProject project, IProgress<string> progress,
+        CancellationToken token)
+    {
+        progress.Report("Checking the Securo frontend and API…");
+        while (true)
+        {
+            var status = await ReadStatusAsync(project, token);
+            if (status.Ready)
+                return status;
+            await Task.Delay(TimeSpan.FromSeconds(2), token);
         }
     }
 
@@ -360,15 +386,20 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
         return statuses.Length == 0 ? "Not created" : string.Join(", ", statuses);
     }
 
-    private static DockerCommand Compose(LauncherSettings settings, string? name, string? yaml, params string[] args)
+    private static DockerCommand Compose(LauncherSettings settings, string? name, string? yaml, params string[] args) =>
+        ComposeCommand(settings, name, yaml, includeImageLock: true, args);
+
+    private static DockerCommand ComposeCommand(LauncherSettings settings, string? name, string? yaml,
+        bool includeImageLock, params string[] args)
     {
         var directory = settings.InstallationDirectory;
         var arguments = new List<string> { "--context", DesktopContext, "compose", "--ansi", "never",
-            "--project-directory", directory, "-f", Path.Combine(directory, settings.ComposeFile) };
+            "--project-directory", directory, "-f", settings.ComposePath };
         Dictionary<string, string?>? environment = null;
         if (settings.UsesManagedCompose)
         {
-            arguments.AddRange(["-f", Path.Combine(directory, ManagedDeployment.LockFile)]);
+            if (includeImageLock)
+                arguments.AddRange(["-f", Path.Combine(settings.ManagedComposeDirectory!, ManagedDeployment.LockFile)]);
             var origin = new Uri(settings.ApplicationUrl.Length == 0 ? "http://localhost:3000" : settings.ApplicationUrl);
             environment = new Dictionary<string, string?>
             {
@@ -376,6 +407,7 @@ public sealed class SecuroLifecycle(IDockerCli docker, HttpClient http,
                 ["FRONTEND_URL"] = origin.GetLeftPart(UriPartial.Authority),
                 ["POSTGRES_PASSWORD"] = null,
                 ["SECRET_KEY"] = null,
+                ["DB_IMAGE"] = null,
                 ["TRAEFIK_ENABLE"] = "false"
             };
         }

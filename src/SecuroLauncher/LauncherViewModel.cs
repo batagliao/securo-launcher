@@ -17,6 +17,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     private bool starting;
     private bool mayBeActive;
     private bool busy;
+    private bool checkingForUpdate;
     private int revision;
 
     public LauncherViewModel(SecuroLifecycle lifecycle, SettingsStore store)
@@ -45,6 +46,10 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     public LauncherSettings Settings { get; private set; } = new();
     public bool Busy => busy;
+    public bool CanCheckForUpdates => Settings.IsManaged && !Busy && !checkingForUpdate;
+    public SecuroUpdate? AvailableUpdate { get; private set; }
+    public bool HasUpdate => AvailableUpdate is not null;
+    public string UpdateLabel => AvailableUpdate is { } update ? $"Update to {update.AvailableTag}" : "Update";
     public bool CanStop => project?.Active == true || mayBeActive;
     public string ToggleLabel => CanStop ? "Stop Securo" : "Start Securo";
     public string ProjectDetails => project is null ? "" :
@@ -67,7 +72,57 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             else
                 ApplyStatus(await lifecycle.InspectAsync(Settings, token));
         });
+        await CheckForUpdatesAsync(manual: false);
     }
+
+    public async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (!CanCheckForUpdates)
+            return;
+        checkingForUpdate = true;
+        var observedSettings = Settings;
+        var checkedRevision = revision;
+        Notify();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try
+        {
+            var update = await lifecycle.CheckForUpdateAsync(observedSettings, timeout.Token);
+            if (revision != checkedRevision)
+                return;
+            AvailableUpdate = update;
+            if (manual && update is null)
+                Report("No eligible Securo update is available.");
+        }
+        catch (Exception error) when (error is LauncherException or OperationCanceledException or IOException or
+            UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            if (manual && revision == checkedRevision)
+                Report("Could not look up Securo releases. Try again later.");
+        }
+        finally
+        {
+            checkingForUpdate = false;
+            Notify();
+        }
+    }
+
+    public void DismissUpdate()
+    {
+        AvailableUpdate = null;
+        Notify();
+    }
+
+    public Task UpdateAsync() => ExecuteAsync(async token =>
+    {
+        if (AvailableUpdate is not { } update)
+            return;
+        DismissUpdate();
+        var ready = await lifecycle.ApplyUpdateAsync(Settings, update, new Progress<string>(Report), token);
+        ApplyStatus(ready);
+        Report($"Securo {update.AvailableTag} is ready.");
+        if (Settings.OpenBrowser)
+            OpenBrowser();
+    });
 
     public Task SaveAsync(LauncherSettings settings) => ExecuteAsync(async token =>
     {
@@ -90,6 +145,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
 
         await store.SaveAsync(settings);
         Settings = settings;
+        AvailableUpdate = null;
         project = validated;
         SetTheme();
         Report("Settings saved.");
@@ -197,6 +253,14 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         project = status;
         if (status.EngineAvailable)
             mayBeActive = status.Active;
+        if (status.Notice is not null)
+        {
+            if (status.Notice != Status)
+                Report(status.Notice);
+            else
+                Notify();
+            return;
+        }
         if (status.Ready && (!background || !wasReady))
             Report("Securo is ready.");
         else if (!background || wasReady)

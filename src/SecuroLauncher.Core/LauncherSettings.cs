@@ -19,7 +19,9 @@ public sealed record LauncherSettings
     public int ShutdownSeconds { get; init; } = 90;
     [JsonIgnore]
     public bool IsManaged => InstallationDirectory.Length == 0;
-    internal bool UsesManagedCompose { get; init; }
+    internal string? ManagedComposeDirectory { get; init; }
+    internal bool UsesManagedCompose => ManagedComposeDirectory is not null;
+    internal string ComposePath => Path.Combine(ManagedComposeDirectory ?? InstallationDirectory, ComposeFile);
 
     public LauncherSettings Validate()
     {
@@ -37,7 +39,7 @@ public sealed record LauncherSettings
             throw new LauncherException("Select an existing Securo installation folder or leave the folder blank to run the managed deployment.");
         if (string.IsNullOrWhiteSpace(ComposeFile) ||
             ComposeFile.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            !File.Exists(Path.Combine(InstallationDirectory, ComposeFile)))
+            !File.Exists(ComposePath))
             throw new LauncherException("Enter the filename of the production Compose file in that folder.");
         return this with { InstallationDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(InstallationDirectory)) };
     }

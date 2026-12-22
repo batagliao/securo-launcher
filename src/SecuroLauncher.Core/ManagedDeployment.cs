@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace SecuroLauncher.Core;
 
@@ -7,8 +9,13 @@ public sealed class ManagedDeployment(string directory, HttpClient http)
     internal const string ProjectName = "securo-launcher-local";
     internal const string LockFile = "images.lock.yml";
     private const string ComposeFile = "docker-compose.prod.yml";
-    private const string Source = "https://raw.githubusercontent.com/securo-finance/securo/98332fb83ba1b7f1cc660542b60c2a01c7012caf/docker-compose.prod.yml";
-    private const string SourceHash = "CE3D2FF5EF9598AC2CCBA8E5256CC6B4C64CC9300D8CCB5060231FD81255715F";
+    private const string StateFile = "release.json";
+    private const string BackendDigest = "sha256:aab0ed21019ef0f1f3da1b8557f27a9ea13dba440e828b754d17238862bfcb6a";
+    private const string FrontendDigest = "sha256:526b6a7fbe5bdc3861335ad3f62f909f12a3a286a804192dfc58d337d875b443";
+    private static readonly DeploymentRelease Legacy = new("v0.28.0",
+        "CE3D2FF5EF9598AC2CCBA8E5256CC6B4C64CC9300D8CCB5060231FD81255715F", BackendDigest, FrontendDigest);
+    private readonly ReleaseRegistry registry = new(http);
+    private string Root => Path.GetFullPath(directory);
 
     private const string ImageLock = """
         services:
@@ -35,78 +42,136 @@ public sealed class ManagedDeployment(string directory, HttpClient http)
     internal async Task<LauncherSettings> PrepareAsync(LauncherSettings settings,
         bool allowDownload, CancellationToken token)
     {
-        var folder = Path.GetFullPath(directory);
-        var compose = Path.Combine(folder, ComposeFile);
-        var environment = Path.Combine(folder, ".env");
-        var imageLock = Path.Combine(folder, LockFile);
-        if (!File.Exists(compose) && !allowDownload)
-            throw new LauncherException("Click Start Securo to download and prepare the managed deployment.");
-
-        Directory.CreateDirectory(folder);
-        if (File.Exists(compose) && !File.Exists(environment))
+        var state = await ReadStateAsync(token);
+        var environment = Path.Combine(Root, ".env");
+        if (state is { Initializing: false } && !File.Exists(environment))
             throw new LauncherException("The managed Securo .env file is missing. Restore it before using the existing deployment.");
-
-        byte[] source;
-        if (File.Exists(compose))
+        if (state is null)
         {
-            source = await File.ReadAllBytesAsync(compose, token);
-        }
-        else
-        {
+            if (!allowDownload)
+                throw new LauncherException("Click Start Securo to download and prepare the managed deployment.");
+            if (File.Exists(environment))
+                throw new LauncherException("The managed release metadata is missing. Restore release.json before starting the existing deployment.");
             try
             {
-                source = await http.GetByteArrayAsync(Source, token);
+                var release = await StageAsync(await registry.LatestTagAsync(token), token);
+                state = new DeploymentState(release, Initializing: true);
+                await SaveStateAsync(state, token);
             }
             catch (HttpRequestException)
             {
-                throw new LauncherException("Could not download Securo's production Compose file from GitHub. Check your connection and retry.");
+                throw new LauncherException("Could not download the latest Securo release or resolve its images. Check GitHub and retry.");
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                throw new LauncherException("The GitHub download timed out. Check your connection and retry.");
+                throw new LauncherException("The Securo release request timed out. Check your connection and retry.");
+            }
+            catch (JsonException)
+            {
+                throw new LauncherException("GitHub returned an invalid Securo release response. Try again later.");
             }
         }
 
-        if (Convert.ToHexString(SHA256.HashData(source)) != SourceHash)
-            throw new LauncherException("The managed Compose file failed verification. Restore the original file before starting Securo.");
-
-        if (!File.Exists(environment))
+        if (state.Initializing)
         {
-            var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            await WriteNewAsync(environment, System.Text.Encoding.UTF8.GetBytes(
-                $"POSTGRES_PASSWORD={password}\nSECRET_KEY={secret}\n"), token);
+            if (!allowDownload)
+                throw new LauncherException("Click Start Securo to finish preparing the managed deployment.");
+            if (!File.Exists(environment))
+            {
+                var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                await WriteAsync(environment, Encoding.UTF8.GetBytes(
+                    $"POSTGRES_PASSWORD={password}\nSECRET_KEY={secret}\n"), replace: false, token);
+            }
+            state = state with { Initializing = false };
+            await SaveStateAsync(state, token);
         }
 
-        if (!File.Exists(imageLock))
-            await WriteNewAsync(imageLock, System.Text.Encoding.UTF8.GetBytes(ImageLock), token);
-        if (await File.ReadAllTextAsync(imageLock, token) != ImageLock)
-            throw new LauncherException("The managed image lock differs from this release. Restore the original image lock to start Securo.");
+        if (allowDownload && state.PendingBackup is not null)
+            throw new LauncherException($"A Securo update did not finish. Startup is paused. Database backup: {state.PendingBackup}");
+        return await ResolveFilesAsync(settings, state.Release, state.Legacy, token);
+    }
 
-        if (!File.Exists(compose))
-            await WriteNewAsync(compose, source, token);
+    internal async Task<SecuroUpdate?> FindUpdateAsync(CancellationToken token)
+    {
+        var state = await ReadStateAsync(token);
+        if (state is null || state.Initializing || state.PendingBackup is not null)
+            return null;
+        var tag = await registry.LatestTagAsync(token);
+        return ReleaseRegistry.ParseVersion(tag) > ReleaseRegistry.ParseVersion(state.Release.Tag)
+            ? new SecuroUpdate(state.Release.Tag, tag) : null;
+    }
+
+    internal async Task<DeploymentRelease> StageAsync(string tag, CancellationToken token)
+    {
+        var (compose, backend, frontend) = await registry.DownloadAsync(tag, token);
+        var release = new DeploymentRelease(tag, Convert.ToHexString(SHA256.HashData(compose)), backend, frontend);
+        var folder = ReleaseFolder(tag);
+        Directory.CreateDirectory(folder);
+        await WriteAsync(Path.Combine(folder, ComposeFile), compose, replace: false, token);
+        await WriteAsync(Path.Combine(folder, LockFile), Encoding.UTF8.GetBytes(Lock(release)), replace: false, token);
+        return release;
+    }
+
+    internal async Task<LauncherSettings> ResolveFilesAsync(LauncherSettings settings,
+        DeploymentRelease release, bool legacy, CancellationToken token)
+    {
+        var folder = legacy ? Root : ReleaseFolder(release.Tag);
+        var compose = Path.Combine(folder, ComposeFile);
+        var imageLock = Path.Combine(folder, LockFile);
+        if (!File.Exists(compose) || !File.Exists(imageLock) ||
+            Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(compose, token))) != release.ComposeHash ||
+            await File.ReadAllTextAsync(imageLock, token) != Lock(release))
+            throw new LauncherException("The cached Securo release failed verification. Restore its original Compose and image lock files.");
 
         return settings with
         {
-            InstallationDirectory = folder,
+            InstallationDirectory = Root,
             ComposeFile = ComposeFile,
             ProjectName = ProjectName,
-            UsesManagedCompose = true
+            ManagedComposeDirectory = folder
         };
     }
 
-    private static async Task WriteNewAsync(string path, byte[] content, CancellationToken token)
+    internal async Task<DeploymentState?> ReadStateAsync(CancellationToken token)
+    {
+        var file = Path.Combine(Root, StateFile);
+        if (!File.Exists(file))
+            return File.Exists(Path.Combine(Root, ComposeFile)) ? new DeploymentState(Legacy, Legacy: true) : null;
+        var state = JsonSerializer.Deserialize<DeploymentState>(await File.ReadAllBytesAsync(file, token));
+        if (state is null || state.Release is null || ReleaseRegistry.ParseVersion(state.Release.Tag) is null ||
+            !ReleaseRegistry.IsDigest(state.Release.Backend) || !ReleaseRegistry.IsDigest(state.Release.Frontend))
+            throw new LauncherException("The cached Securo release metadata is invalid.");
+        return state;
+    }
+
+    internal Task SaveStateAsync(DeploymentState state, CancellationToken token) =>
+        WriteAsync(Path.Combine(Root, StateFile), JsonSerializer.SerializeToUtf8Bytes(state), replace: true, token);
+
+    internal string BackupFolder => Path.Combine(Root, "upgrade-backups");
+
+    private string ReleaseFolder(string tag) => Path.Combine(Root, "releases", tag);
+
+    private static string Lock(DeploymentRelease release) =>
+        ImageLock.Replace(BackendDigest, release.Backend, StringComparison.Ordinal)
+            .Replace(FrontendDigest, release.Frontend, StringComparison.Ordinal);
+
+    private static async Task WriteAsync(string path, byte[] content, bool replace, CancellationToken token)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             await File.WriteAllBytesAsync(temporary, content, token);
-            try { File.Move(temporary, path); }
-            catch (IOException) when (File.Exists(path)) { }
+            try { File.Move(temporary, path, overwrite: replace); }
+            catch (IOException) when (!replace && File.Exists(path)) { }
         }
         finally
         {
             File.Delete(temporary);
         }
     }
+
+    internal sealed record DeploymentRelease(string Tag, string ComposeHash, string Backend, string Frontend);
+    internal sealed record DeploymentState(DeploymentRelease Release, bool Legacy = false, string? PendingBackup = null,
+        bool Initializing = false);
 }

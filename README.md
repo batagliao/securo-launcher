@@ -5,10 +5,18 @@ Securo Launcher runs Securo’s production Docker stack on Windows x64 and opens
 ## Run
 
 1. Install a current [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) with Linux containers and Docker Compose 2.24.4 or later. Complete Docker Desktop’s first-run setup.
-2. Double-click `SecuroLauncher.exe`. On first run, the launcher fetches the [pinned upstream production Compose file](https://github.com/securo-finance/securo/blob/98332fb83ba1b7f1cc660542b60c2a01c7012caf/docker-compose.prod.yml) from GitHub, verifies it, and caches it under `%LOCALAPPDATA%\SecuroLauncher\deployment`. Docker downloads the pinned Securo images from GitHub Container Registry and the database and cache images from Docker Hub.
+2. Double-click `SecuroLauncher.exe`. On first run, the launcher fetches the production Compose file from [Securo's latest stable release](https://github.com/securo-finance/securo/releases/latest) and caches it under `%LOCALAPPDATA%\SecuroLauncher\deployment`. Docker downloads digest-pinned Securo images from GitHub Container Registry and the database and cache images from Docker Hub.
 3. Securo opens at `http://localhost:3000` after the frontend and API respond. Use **Stop Securo** for a verified graceful shutdown.
 
-Subsequent launches use the cached Compose file and fetch the same pinned images only if missing. Docker stores financial data in the deployment’s named volumes. Keep the generated `.env` with the deployment when backing it up.
+Subsequent launches use the installed release's cached configuration and fetch the same pinned images only if missing. Docker stores financial data in the deployment’s named volumes. Keep the generated `.env` with the deployment when backing it up.
+
+## Update a managed deployment
+
+The launcher checks for a newer stable Securo release on launch. You can also select **Check for updates**. **Later** keeps the installed release active, including when GitHub is unreachable.
+
+**Update** downloads and checks the candidate first, pauses Securo, verifies a PostgreSQL backup, then recreates changed containers and waits for Securo’s migration and health checks. The launcher keeps the existing database and cache image digests and persistent volumes. Changes to the database service or existing volume layout require a separate upgrade procedure.
+
+If the candidate cannot start after the backup is verified, the launcher stops the deployment, reports the backup path, and blocks regular startup so an older app cannot use a potentially migrated database. The previous Compose and image lock remain available for recovery. See [troubleshooting](docs/troubleshooting.md#securo-update-did-not-finish).
 
 ## Existing Securo projects
 
@@ -18,7 +26,7 @@ Securo’s production Compose file publishes the frontend on all interfaces by d
 
 For a managed deployment, set the application URL in Settings before the frontend container is created to choose a custom port. For an existing project, set `FRONTEND_PORT` and the corresponding `FRONTEND_URL` in Securo’s `.env`. An explicit application URL must match the published port and use `localhost` or `127.0.0.1`.
 
-Launcher preferences live at `%LOCALAPPDATA%\SecuroLauncher\settings.json`. Securo continues to manage its own authentication, environment, database, and volumes. The normal upstream startup can run its bundled `migrate` service. The launcher uses cached images and preserves existing containers.
+Launcher preferences live at `%LOCALAPPDATA%\SecuroLauncher\settings.json`. Securo continues to manage its own authentication, environment, database, and volumes. The normal upstream startup can run its bundled `migrate` service. Regular startup preserves existing containers.
 
 Docker Desktop shutdown is opt-in. It applies to Desktop started by the current launcher session and requires an idle engine, inactive Swarm, disabled Kubernetes, and verified WSL state. The launcher uses Docker Desktop’s normal stop command. Concurrent activity from other tools can change the host state after the final check. Keep this option off on a shared Docker host.
 
