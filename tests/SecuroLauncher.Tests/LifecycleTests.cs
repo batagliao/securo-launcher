@@ -11,6 +11,12 @@ public sealed class LifecycleTests : IDisposable
         {"name":"securo","services":{"db":{},"migrate":{},"backend":{},"frontend":{
         "ports":[{"target":8080,"published":"3030","protocol":"tcp"}]}}}
         """;
+    private static readonly string ManagedConfiguration = Configuration
+        .Replace("\"db\":{}", $"\"db\":{{\"image\":\"db@sha256:{ContainerId}\"}}", StringComparison.Ordinal)
+        .Replace("\"migrate\":{}", $"\"migrate\":{{\"image\":\"backend@sha256:{ContainerId}\"}}", StringComparison.Ordinal)
+        .Replace("\"backend\":{}", $"\"backend\":{{\"image\":\"backend@sha256:{ContainerId}\"}}", StringComparison.Ordinal)
+        .Replace("\"ports\":", $"\"image\":\"frontend@sha256:{ContainerId}\",\"ports\":", StringComparison.Ordinal)
+        .Insert(1, "\"volumes\":{\"pgdata\":{\"name\":\"securo_pgdata\"}},");
     private const string ReadyServices = """
         {"Service":"db","State":"running","Health":"healthy"}
         {"Service":"migrate","State":"exited","ExitCode":0}
@@ -235,20 +241,88 @@ public sealed class LifecycleTests : IDisposable
     }
 
     [Fact]
-    public async Task ManagedStartupRejectsAnUnverifiedGitHubResponse()
+    public async Task ManagedStartupRejectsATamperedCachedReleaseWithoutDownloadingAgain()
     {
         var managedDirectory = Path.Combine(directory, "managed");
-        var managed = new ManagedDeployment(managedDirectory, client);
+        var releaseServer = new ReleaseHttp();
+        using var github = new HttpClient(releaseServer);
+        var managed = new ManagedDeployment(managedDirectory, github);
         var service = new SecuroLifecycle(docker, client, _ => Task.FromResult(false), () => false, managed);
         docker.Enqueue("version");
         docker.Enqueue("version");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config");
+        await service.ValidateAsync(new LauncherSettings(), default);
+        var cachedCompose = Path.Combine(managedDirectory, "releases", "v0.28.0", "docker-compose.prod.yml");
+        Assert.True(File.Exists(cachedCompose));
+        await File.AppendAllTextAsync(cachedCompose, "changed");
 
+        var requests = releaseServer.Requests;
+        docker.Enqueue("version");
+        docker.Enqueue("version");
         var error = await Assert.ThrowsAsync<LauncherException>(() =>
             service.StartAsync(new LauncherSettings(), new InlineProgress(progress), default));
 
         Assert.Contains("failed verification", error.Message);
-        Assert.False(File.Exists(Path.Combine(managedDirectory, ".env")));
+        Assert.Equal(requests, releaseServer.Requests);
         Assert.DoesNotContain(docker.Calls, command => command.Arguments.Contains("up"));
+    }
+
+    [Fact]
+    public async Task ManagedReleaseCheckOffersOnlyANewerVersionAndDoesNotChangeTheCache()
+    {
+        var releaseServer = new ReleaseHttp();
+        using var github = new HttpClient(releaseServer);
+        var managedDirectory = Path.Combine(directory, "managed");
+        var service = new SecuroLifecycle(docker, client, _ => Task.FromResult(false), () => false,
+            new ManagedDeployment(managedDirectory, github));
+        var options = new LauncherSettings();
+        docker.Enqueue("version");
+        docker.Enqueue("version");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config");
+        await service.ValidateAsync(options, default);
+        Assert.Null(await service.CheckForUpdateAsync(options, default));
+
+        releaseServer.Tag = "v0.29.0";
+        var state = Path.Combine(managedDirectory, "release.json");
+        var before = await File.ReadAllTextAsync(state);
+        var update = await service.CheckForUpdateAsync(options, default);
+        Assert.Equal(new SecuroUpdate("v0.28.0", "v0.29.0"), update);
+        Assert.Equal(before, await File.ReadAllTextAsync(state));
+        Assert.False(Directory.Exists(Path.Combine(managedDirectory, "releases", "v0.29.0")));
+        releaseServer.Tag = "v0.27.0";
+        Assert.Null(await service.CheckForUpdateAsync(options, default));
+    }
+
+    [Fact]
+    public async Task ChangedDatabaseVolumeRejectsAnUpdateBeforeStoppingContainers()
+    {
+        using var github = new HttpClient(new ReleaseHttp());
+        var service = new SecuroLifecycle(docker, client, _ => Task.FromResult(false), () => false,
+            new ManagedDeployment(Path.Combine(directory, "managed"), github));
+        var options = new LauncherSettings();
+        docker.Enqueue("version");
+        docker.Enqueue("version");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config");
+        await service.ValidateAsync(options, default);
+
+        docker.Enqueue("version");
+        docker.Enqueue("version");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config", ManagedConfiguration.Replace("securo_pgdata", "unrelated_pgdata"));
+        var error = await Assert.ThrowsAsync<LauncherException>(() => service.ApplyUpdateAsync(options,
+            new SecuroUpdate("v0.28.0", "v0.29.0"), new InlineProgress(progress), default));
+
+        Assert.Contains("storage layout", error.Message);
+        Assert.DoesNotContain(docker.Calls, command => command.Arguments.Contains("stop"));
+        Assert.DoesNotContain(docker.Calls, command => command.Arguments.Contains("up"));
+        Assert.Empty(docker.Pending);
     }
 
     private Task<ProjectStatus> StartAsync() => lifecycle.StartAsync(settings, new InlineProgress(progress), default);
@@ -324,6 +398,32 @@ public sealed class LifecycleTests : IDisposable
             Paths.Add(request.RequestUri!.AbsolutePath);
             Hosts.Add(request.RequestUri.Host);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
+    }
+
+    private sealed class ReleaseHttp : HttpMessageHandler
+    {
+        private int requests;
+        public int Requests => requests;
+        public string Tag { get; set; } = "v0.28.0";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref requests);
+            var uri = request.RequestUri!;
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            if (request.Method == HttpMethod.Head)
+                response.Headers.Add("Docker-Content-Digest", "sha256:" + ContainerId);
+            else
+                response.Content = new StringContent(uri.AbsolutePath switch
+                {
+                    "/repos/securo-finance/securo/releases/latest" => JsonSerializer.Serialize(new { tag_name = Tag }),
+                    var path when path.Contains("/commits/") =>
+                        """{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}""",
+                    "/token" => """{"token":"public-image-token"}""",
+                    _ => "services: {}"
+                });
+            return Task.FromResult(response);
         }
     }
 }

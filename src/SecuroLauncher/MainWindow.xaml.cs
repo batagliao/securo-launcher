@@ -55,6 +55,22 @@ public partial class MainWindow : Window
 
     private void Logs_TextChanged(object sender, TextChangedEventArgs args) => ((TextBox)sender).ScrollToEnd();
 
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs args) =>
+        await model.CheckForUpdatesAsync(manual: true);
+
+    private void DismissUpdate_Click(object sender, RoutedEventArgs args) => model.DismissUpdate();
+
+    private async void ApplyUpdate_Click(object sender, RoutedEventArgs args)
+    {
+        if (model.AvailableUpdate is not { } update)
+            return;
+        var choice = MessageBox.Show(this,
+            $"Update Securo from {update.InstalledTag} to {update.AvailableTag}? Securo will pause while the launcher verifies a database backup and applies the release.",
+            "Update Securo", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (choice == MessageBoxResult.Yes)
+            await model.UpdateAsync();
+    }
+
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);

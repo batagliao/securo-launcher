@@ -37,6 +37,14 @@
                 <Button Content="Open Securo" Command="{Binding OpenCommand}" Margin="8,0,0,0" />
                 <Button Content="Cancel startup" Command="{Binding CancelCommand}" Margin="8,0,0,0" />
             </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="Check for updates" IsEnabled="{Binding CanCheckForUpdates}" Click="CheckUpdates_Click" />
+                <StackPanel Orientation="Horizontal" Visibility="{Binding HasUpdate, Converter={StaticResource ShowWhenTrue}}">
+                    <Button Content="{Binding UpdateLabel}" Margin="8,0,0,0"
+                            IsEnabled="{Binding CanCheckForUpdates}" Click="ApplyUpdate_Click" />
+                    <Button Content="Later" Margin="8,0,0,0" Click="DismissUpdate_Click" />
+                </StackPanel>
+            </StackPanel>
         </StackPanel>
         <ListView Grid.Row="2" ItemsSource="{Binding Services}" AutomationProperties.Name="Securo services">
             <ListView.View>
