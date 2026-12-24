@@ -416,6 +416,8 @@ public sealed partial class SecuroLifecycle(IDockerCli docker, HttpClient http,
             arguments.AddRange(["--env-file", envFile]);
         if (name is not null)
             arguments.AddRange(["--project-name", name]);
+        if (settings.ManagedDatabaseVolume is { } volume)
+            yaml = (yaml ?? "") + $"\nvolumes:\n  pgdata: !override\n    external: true\n    name: {volume}\n";
         if (yaml is not null)
             arguments.AddRange(["-f", "-"]);
         arguments.AddRange(args);

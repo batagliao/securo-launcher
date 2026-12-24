@@ -35,7 +35,7 @@
             <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                 <Button Content="{Binding ToggleLabel}" Command="{Binding ToggleCommand}" />
                 <Button Content="Open Securo" Command="{Binding OpenCommand}" Margin="8,0,0,0" />
-                <Button Content="Cancel startup" Command="{Binding CancelCommand}" Margin="8,0,0,0" />
+                <Button Content="{Binding CancelLabel}" Command="{Binding CancelCommand}" Margin="8,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                 <Button Content="Check for updates" IsEnabled="{Binding CanCheckForUpdates}" Click="CheckUpdates_Click" />
@@ -44,6 +44,11 @@
                             IsEnabled="{Binding CanCheckForUpdates}" Click="ApplyUpdate_Click" />
                     <Button Content="Later" Margin="8,0,0,0" Click="DismissUpdate_Click" />
                 </StackPanel>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="Restore to a new volume…" IsEnabled="{Binding CanRestore}" Click="RestoreBackup_Click" />
+                <Button Content="Use restored database…" IsEnabled="{Binding CanUseRestoredDatabase}"
+                        Click="UseRestoredDatabase_Click" Margin="8,0,0,0" />
             </StackPanel>
         </StackPanel>
         <ListView Grid.Row="2" ItemsSource="{Binding Services}" AutomationProperties.Name="Securo services">

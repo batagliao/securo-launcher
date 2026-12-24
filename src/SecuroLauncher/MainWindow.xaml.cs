@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace SecuroLauncher;
 
@@ -69,6 +71,40 @@ public partial class MainWindow : Window
             "Update Securo", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
         if (choice == MessageBoxResult.Yes)
             await model.UpdateAsync();
+    }
+
+    private async void RestoreBackup_Click(object sender, RoutedEventArgs args)
+    {
+        await model.RefreshRecoveryInfoAsync();
+        if (!model.CanRestore)
+            return;
+        var picker = new OpenFileDialog
+        {
+            Title = "Select a trusted Securo PostgreSQL backup",
+            Filter = "PostgreSQL backup (*.dump)|*.dump|All files (*.*)|*.*",
+            InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SecuroLauncher", "deployment", "upgrade-backups")
+        };
+        if (model.Recovery.SuggestedBackup is { } backup && File.Exists(backup))
+        {
+            picker.InitialDirectory = Path.GetDirectoryName(backup) ?? picker.InitialDirectory;
+            picker.FileName = Path.GetFileName(backup);
+        }
+        if (picker.ShowDialog(this) == true)
+            await model.RestoreAsync(picker.FileName);
+    }
+
+    private async void UseRestoredDatabase_Click(object sender, RoutedEventArgs args)
+    {
+        if (model.Recovery.VerifiedRestore is not { } restore)
+            return;
+        var choice = MessageBox.Show(this,
+            $"Switch Securo to the verified backup {Path.GetFileName(restore.BackupPath)} using {restore.ReleaseTag}?\n\n" +
+            "Securo will stop and use the backup's point-in-time data the next time it starts. " +
+            "The original database volume will still contain any changes made after the backup.",
+            "Use restored database", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (choice == MessageBoxResult.Yes)
+            await model.UseRestoredDatabaseAsync();
     }
 
     protected override async void OnClosing(CancelEventArgs e)

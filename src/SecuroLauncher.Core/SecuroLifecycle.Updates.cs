@@ -48,7 +48,8 @@ public sealed partial class SecuroLifecycle
             await CheckPrerequisitesAsync(ct);
             var current = await ReadProjectAsync(await ResolveAsync(settings, allowDownload: false, ct), forStartup: true, ct);
             var nextRelease = await managedDeployment.StageAsync(update.AvailableTag, ct);
-            var nextSettings = await managedDeployment.ResolveFilesAsync(settings, nextRelease, legacy: false, ct);
+            var nextSettings = await managedDeployment.ResolveFilesAsync(settings, nextRelease, legacy: false, ct,
+                currentState.DatabaseVolume);
             candidate = await ReadProjectAsync(nextSettings, forStartup: true, ct);
             await CheckUpgradeCompatibilityAsync(current, candidate, ct);
 
@@ -63,7 +64,14 @@ public sealed partial class SecuroLifecycle
             progress.Report($"Verified database backup: {backup}");
 
             // Persist this before Compose can execute a migration. An interrupted update must not boot the old schema.
-            var pending = new ManagedDeployment.DeploymentState(nextRelease, PendingBackup: backup);
+            var pending = currentState with
+            {
+                Release = nextRelease,
+                Legacy = false,
+                PendingBackup = backup,
+                RecoveryRelease = currentState.Release,
+                RecoveryLegacy = currentState.Legacy
+            };
             await managedDeployment.SaveStateAsync(pending, ct);
             committedBackup = backup;
 
@@ -72,7 +80,12 @@ public sealed partial class SecuroLifecycle
                 "--wait", "--no-build", "--pull", "never"),
                 "Compose could not start the new Securo release or complete its migration.", ct);
             var status = await WaitForReadyAsync(candidate, progress, ct);
-            await managedDeployment.SaveStateAsync(pending with { PendingBackup = null }, CancellationToken.None);
+            await managedDeployment.SaveStateAsync(pending with
+            {
+                PendingBackup = null,
+                RecoveryRelease = null,
+                RecoveryLegacy = false
+            }, CancellationToken.None);
             return status;
         }
         catch (Exception error) when (committedBackup is not null &&

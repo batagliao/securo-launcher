@@ -20,6 +20,7 @@ public sealed record LauncherSettings
     [JsonIgnore]
     public bool IsManaged => InstallationDirectory.Length == 0;
     internal string? ManagedComposeDirectory { get; init; }
+    internal string? ManagedDatabaseVolume { get; init; }
     internal bool UsesManagedCompose => ManagedComposeDirectory is not null;
     internal string ComposePath => Path.Combine(ManagedComposeDirectory ?? InstallationDirectory, ComposeFile);
 
