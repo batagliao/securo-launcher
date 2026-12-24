@@ -54,8 +54,10 @@
         <ListView Grid.Row="2" ItemsSource="{Binding Services}" AutomationProperties.Name="Securo services">
             <ListView.View>
                 <GridView>
-                    <GridViewColumn Header="Service" DisplayMemberBinding="{Binding Service}" Width="220" />
-                    <GridViewColumn Header="Status" DisplayMemberBinding="{Binding Status}" Width="190" />
+                    <GridViewColumn Header="Service" DisplayMemberBinding="{Binding Service}" Width="95" />
+                    <GridViewColumn Header="Status" DisplayMemberBinding="{Binding Status}" Width="100" />
+                    <GridViewColumn Header="CPU" DisplayMemberBinding="{Binding Cpu}" Width="62" />
+                    <GridViewColumn Header="RAM (used / limit)" DisplayMemberBinding="{Binding Memory}" Width="144" />
                 </GridView>
             </ListView.View>
         </ListView>

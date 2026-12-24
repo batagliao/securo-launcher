@@ -137,6 +137,7 @@ public partial class MainWindow : Window
         timer.Stop();
         lifetime.Cancel();
         lifetime.Dispose();
+        model.CloseSecuroWindow();
         base.OnClosed(e);
     }
 }
