@@ -330,6 +330,42 @@ public sealed class LifecycleTests : IDisposable
         Assert.Null(await service.CheckForUpdateAsync(options, default));
     }
 
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task CachedImageLockAcceptsBothLineEndingsAndRejectsContentChanges(string newline)
+    {
+        var managedDirectory = Path.Combine(directory, "managed");
+        using var github = new HttpClient(new ReleaseHttp());
+        var service = new SecuroLifecycle(docker, client, _ => Task.FromResult(false), () => false,
+            new ManagedDeployment(managedDirectory, github));
+        var options = new LauncherSettings();
+
+        docker.Enqueue("version");
+        docker.Enqueue("version");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config");
+        await service.ValidateAsync(options, default);
+
+        var lockPath = Path.Combine(managedDirectory, "releases", "v0.28.0", "images.lock.yml");
+        var imageLock = await File.ReadAllTextAsync(lockPath);
+        Assert.DoesNotContain("\r", imageLock);
+        await File.WriteAllTextAsync(lockPath, imageLock.Replace("\n", newline, StringComparison.Ordinal));
+
+        docker.Enqueue("version");
+        docker.Enqueue("version");
+        docker.Enqueue("config", ManagedConfiguration);
+        docker.Enqueue("config");
+        await service.ValidateAsync(options, default);
+
+        await File.AppendAllTextAsync(lockPath, newline + "  unexpected-service: {}");
+        docker.Enqueue("version");
+        docker.Enqueue("version");
+        var error = await Assert.ThrowsAsync<LauncherException>(() => service.ValidateAsync(options, default));
+        Assert.Contains("failed verification", error.Message);
+        Assert.Empty(docker.Pending);
+    }
+
     [Fact]
     public async Task ChangedDatabaseVolumeRejectsAnUpdateBeforeStoppingContainers()
     {

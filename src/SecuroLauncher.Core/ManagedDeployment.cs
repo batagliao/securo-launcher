@@ -123,7 +123,7 @@ public sealed partial class ManagedDeployment(string directory, HttpClient http)
         var imageLock = Path.Combine(folder, LockFile);
         if (!File.Exists(compose) || !File.Exists(imageLock) ||
             Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(compose, token))) != release.ComposeHash ||
-            await File.ReadAllTextAsync(imageLock, token) != Lock(release))
+            NormalizeLineEndings(await File.ReadAllTextAsync(imageLock, token)) != Lock(release))
             throw new LauncherException("The cached Securo release failed verification. Restore its original Compose and image lock files.");
 
         return settings with
@@ -156,8 +156,10 @@ public sealed partial class ManagedDeployment(string directory, HttpClient http)
     private string ReleaseFolder(string tag) => Path.Combine(Root, "releases", tag);
 
     private static string Lock(DeploymentRelease release) =>
-        ImageLock.Replace(BackendDigest, release.Backend, StringComparison.Ordinal)
+        NormalizeLineEndings(ImageLock).Replace(BackendDigest, release.Backend, StringComparison.Ordinal)
             .Replace(FrontendDigest, release.Frontend, StringComparison.Ordinal);
+
+    private static string NormalizeLineEndings(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
     private static async Task WriteAsync(string path, byte[] content, bool replace, CancellationToken token)
     {
