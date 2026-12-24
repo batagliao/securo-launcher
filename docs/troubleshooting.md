@@ -49,9 +49,9 @@ The second command replaces the frontend container. It leaves the database and i
 
 Run on a compatible Windows machine with Docker Desktop and a disposable Securo installation. Use test data.
 
-1. Start with Docker Desktop closed. Double-click the published executable with no configured folder. Verify the launcher fetches the production Compose file, pulls missing images, and opens Securo once the frontend and API respond.
+1. Start with Docker Desktop closed. Double-click the published executable with no configured folder. Verify the launcher fetches the production Compose file, pulls missing images, and opens the dedicated window once the frontend and API respond. Click **Open Securo** again and confirm it activates the same window. On a test machine without the WebView2 Runtime, verify that Securo opens in the default browser.
 2. Confirm a second launcher instance exits and that Docker reports the published ports bound to loopback. Verify access from another machine on the LAN fails.
-3. Create a test record, stop Securo, start again, and verify the record and the original database container and volume are present.
+3. Check that CPU and RAM readings appear for running services and that the completed migration shows dashes. Create a test record, stop Securo, start again, and verify the record and the original database container and volume are present.
 4. Start an unrelated test container and a non-Docker WSL distribution. Verify the launcher stops only the configured Compose project and leaves Docker Desktop and WSL running. Repeat with an idle host and Desktop started by the launcher to exercise the opt-in Desktop shutdown.
 5. Try a missing prerequisite, occupied frontend port, unhealthy service, and a startup interrupted with **Cancel startup**. Confirm the launcher shows an actionable message and can recover after the cause is fixed.
 6. Close the launcher with a running stack, choose to stop, and verify the project is stopped and the launcher process exits.

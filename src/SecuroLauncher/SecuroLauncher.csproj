@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
     <ProjectReference Include="..\SecuroLauncher.Core\SecuroLauncher.Core.csproj" />
   </ItemGroup>
 

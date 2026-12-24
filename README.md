@@ -1,12 +1,14 @@
 # Securo Launcher
 
-Securo Launcher runs Securo’s production Docker stack on Windows x64 and opens it in your default browser. A Securo checkout or manually prepared installation is optional.
+Securo Launcher runs Securo’s production Docker stack on Windows x64 and opens it in a dedicated window. A Securo checkout or manually prepared installation is optional.
 
 ## Run
 
 1. Install a current [Docker Desktop for Windows](https://docs.docker.com/desktop/setup/install/windows-install/) with Linux containers and Docker Compose 2.24.4 or later. Complete Docker Desktop’s first-run setup.
 2. Double-click `SecuroLauncher.exe`. On first run, the launcher fetches the production Compose file from [Securo's latest stable release](https://github.com/securo-finance/securo/releases/latest) and caches it under `%LOCALAPPDATA%\SecuroLauncher\deployment`. Docker downloads digest-pinned Securo images from GitHub Container Registry and the database and cache images from Docker Hub.
-3. Securo opens at `http://localhost:3000` after the frontend and API respond. Use **Stop Securo** for a verified graceful shutdown.
+3. Securo opens at `http://localhost:3000` in a dedicated WebView2 window after the frontend and API respond. If the WebView2 window cannot start, the launcher opens your default browser. Use **Stop Securo** for a verified graceful shutdown.
+
+The service list shows the latest CPU percentage and RAM usage against the Docker-reported limit. Services with multiple running containers show one value per container. A dash means a reading is unavailable.
 
 Subsequent launches use the installed release's cached configuration and fetch the same pinned images only if missing. Docker stores financial data in the deployment’s named volumes. Keep the generated `.env` with the deployment when backing it up.
 

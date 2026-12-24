@@ -48,7 +48,7 @@
                     </StackPanel>
                 </Grid>
                 <CheckBox x:Name="AutoStart" Content="Start Securo when the launcher opens" />
-                <CheckBox x:Name="OpenBrowser" Content="Open Securo in the browser when ready" />
+                <CheckBox x:Name="OpenBrowser" Content="Open Securo when ready" />
                 <CheckBox x:Name="StopOnClose" Content="Offer to stop Securo when closing the launcher" />
                 <CheckBox x:Name="StopDesktop" Content="Stop launcher-started Docker Desktop when idle" />
                 <CheckBox x:Name="DarkTheme" Content="Use dark theme" />

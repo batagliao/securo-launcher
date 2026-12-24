@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
+using Microsoft.Web.WebView2.Core;
 using SecuroLauncher.Core;
 
 namespace SecuroLauncher;
@@ -14,6 +16,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     private readonly List<string> messages = [];
     private CancellationTokenSource? operation;
     private ProjectStatus? project;
+    private SecuroWindow? securoWindow;
     private bool starting;
     private bool restoring;
     private bool mayBeActive;
@@ -32,11 +35,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             else
                 await StartAsync();
         }, () => !Busy);
-        OpenCommand = new UiCommand(() =>
-        {
-            OpenBrowser();
-            return Task.CompletedTask;
-        }, () => project?.Ready == true && !Busy);
+        OpenCommand = new UiCommand(OpenSecuroAsync, () => project?.Ready == true && !Busy);
         CancelCommand = new UiCommand(() =>
         {
             operation?.Cancel();
@@ -128,7 +127,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         ApplyStatus(ready);
         Report($"Securo {update.AvailableTag} is ready.");
         if (Settings.OpenBrowser)
-            OpenBrowser();
+            await OpenSecuroAsync();
     });
 
     public Task RestoreAsync(string fileName) => ExecuteAsync(async token =>
@@ -160,6 +159,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         AvailableUpdate = null;
         mayBeActive = false;
         project = null;
+        CloseSecuroWindow();
         Report($"Selected {activation.ActiveVolume}. Original database volume: {activation.PreviousVolume}. Click Start Securo to open the restored database.");
     });
 
@@ -227,6 +227,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             var result = await lifecycle.StopAsync(Settings, new Progress<string>(Report), token);
             project = result.Project;
             mayBeActive = false;
+            CloseSecuroWindow();
             Report(result.Message);
             stopped = true;
         });
@@ -249,7 +250,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             mayBeActive = false;
             ApplyStatus(ready);
             if (Settings.OpenBrowser)
-                OpenBrowser();
+                await OpenSecuroAsync();
         }
         finally
         {
@@ -322,10 +323,45 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         Notify();
     }
 
-    private void OpenBrowser()
+    public void CloseSecuroWindow() => securoWindow?.Close();
+
+    private async Task OpenSecuroAsync()
     {
         if (project?.Url is not { } url || !project.Ready)
             return;
+
+        if (securoWindow is { } existing && existing.Url == url)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+
+        CloseSecuroWindow();
+        SecuroWindow? window = null;
+        try
+        {
+            window = new SecuroWindow(url, OpenBrowser);
+            window.Closed += (_, _) => securoWindow = null;
+            securoWindow = window;
+            window.Show();
+            await window.NavigateAsync();
+        }
+        catch (Exception error) when (error is WebView2RuntimeNotFoundException or COMException or
+            InvalidOperationException or IOException or UnauthorizedAccessException or DllNotFoundException or
+            BadImageFormatException or TypeInitializationException)
+        {
+            if (window is not null && securoWindow != window)
+                return;
+            window?.Close();
+            Report("Securo's dedicated window could not start. Opening your default browser.");
+            OpenBrowser(url);
+        }
+    }
+
+    private void OpenBrowser(Uri url)
+    {
         try
         {
             using var browser = Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });

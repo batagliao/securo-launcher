@@ -4,7 +4,11 @@ using System.Text.RegularExpressions;
 
 namespace SecuroLauncher.Core;
 
-public sealed record ServiceStatus(string Service, string Status);
+public sealed record ServiceStatus(string Service, string Status)
+{
+    public string Cpu { get; init; } = "—";
+    public string Memory { get; init; } = "—";
+}
 public sealed record ProjectStatus(string Name, Uri? Url, IReadOnlyList<ServiceStatus> Services,
     bool Active, bool Ready, bool EngineAvailable = true, string? Notice = null);
 public sealed record StopResult(ProjectStatus Project, string Message);
@@ -76,7 +80,8 @@ public sealed partial class SecuroLifecycle(IDockerCli docker, HttpClient http,
                 return new ProjectStatus(project.Name, null, project.Services.Select(name =>
                     new ServiceStatus(name, "Engine unavailable")).ToArray(), false, false, EngineAvailable: false, Notice: notice);
 
-            await CheckOwnershipAsync(project, await ProjectIdsAsync(project, all: true, deadline.Token), deadline.Token);
+            var ownedIds = await ProjectIdsAsync(project, all: true, deadline.Token);
+            await CheckOwnershipAsync(project, ownedIds, deadline.Token);
             try
             {
                 project = await ReadProjectAsync(settings, forStartup: true, deadline.Token);
@@ -86,7 +91,8 @@ public sealed partial class SecuroLifecycle(IDockerCli docker, HttpClient http,
             {
                 project = project with { Url = null };
             }
-            var status = await ReadStatusAsync(project, deadline.Token);
+            var status = await ReadStatusAsync(project, deadline.Token, ownedIds);
+            token.ThrowIfCancellationRequested();
             return notice is null ? status : status with { Ready = false, Notice = notice };
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -322,14 +328,12 @@ public sealed partial class SecuroLifecycle(IDockerCli docker, HttpClient http,
         }
     }
 
-    private async Task<ProjectStatus> ReadStatusAsync(ComposeProject project, CancellationToken token)
+    private async Task<ProjectStatus> ReadStatusAsync(ComposeProject project, CancellationToken token,
+        string[]? ownedIds = null)
     {
         var result = await RequireAsync(Compose(project.Settings, project.Name, null, "ps", "--all", "--format", "json"),
             "Docker could not read Securo service status.", token);
         var containers = ParseContainers(result);
-        var services = project.Services.Union(containers.Select(container => container.Service))
-            .Select(name => new ServiceStatus(name, Describe(containers.Where(container => container.Service == name))))
-            .ToArray();
         var active = containers.Any(container => container.State is "running" or "paused" or "restarting");
         var frontendHosts = containers.Where(container => container.Service == "frontend")
             .SelectMany(container => container.Publishers ?? [])
@@ -344,7 +348,53 @@ public sealed partial class SecuroLifecycle(IDockerCli docker, HttpClient http,
                 ? container.State == "exited" && container.ExitCode == 0
                 : container.State == "running" && container.Health is "" or "healthy" or null);
         }) && await RespondsAsync(project.Url!, probeHost, token);
+        var metrics = await ReadMetricsAsync(containers, ownedIds ?? [], token);
+        var services = project.Services.Union(containers.Select(container => container.Service)).Select(name =>
+        {
+            var instances = containers.Where(container => container.Service == name).ToArray();
+            var status = new ServiceStatus(name, Describe(instances));
+            var samples = instances.Select(container => metrics.GetValueOrDefault(container.ID ?? ""))
+                .OfType<ContainerMetrics>().ToArray();
+            return samples.Length == 0 ? status : status with
+            {
+                Cpu = string.Join(Environment.NewLine, samples.Select(sample => sample.CPUPerc)),
+                Memory = string.Join(Environment.NewLine, samples.Select(sample => sample.MemUsage))
+            };
+        }).ToArray();
         return new ProjectStatus(project.Name, project.Url, services, active, ready);
+    }
+
+    private async Task<Dictionary<string, ContainerMetrics>> ReadMetricsAsync(Container[] containers,
+        string[] ownedIds, CancellationToken token)
+    {
+        var ids = ownedIds.Intersect(containers.Where(container => container.State == "running")
+            .Select(container => container.ID).OfType<string>()).ToArray();
+        if (ids.Length == 0)
+            return [];
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            var result = await RunAsync(Engine(["stats", "--no-stream", "--no-trunc", "--format", "json", .. ids]),
+                deadline.Token);
+            var metrics = new Dictionary<string, ContainerMetrics>(StringComparer.Ordinal);
+            if (result.ExitCode == 0)
+            {
+                foreach (var line in Lines(result.Output))
+                {
+                    var sample = JsonSerializer.Deserialize<ContainerMetrics>(line);
+                    if (sample?.ID is { } id && ids.Contains(id) && sample.CPUPerc is not null && sample.MemUsage is not null)
+                        metrics[id] = sample;
+                }
+            }
+            return metrics;
+        }
+        catch (Exception error) when (error is JsonException or LauncherException or IOException or OperationCanceledException)
+        {
+            // Metrics are optional and must not hide health or prevent shutdown.
+            return [];
+        }
     }
 
     private async Task<bool> RespondsAsync(Uri url, string probeHost, CancellationToken token)
@@ -439,6 +489,7 @@ public sealed partial class SecuroLifecycle(IDockerCli docker, HttpClient http,
     private static string[] Lines(string output) =>
         output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
-    private sealed record Container(string Service, string State, string? Health, int ExitCode, Publisher[]? Publishers);
+    private sealed record Container(string Service, string State, string? Health, int ExitCode, Publisher[]? Publishers, string? ID);
+    private sealed record ContainerMetrics(string? ID, string? CPUPerc, string? MemUsage);
     private sealed record Publisher(string URL, int PublishedPort, string Protocol);
 }

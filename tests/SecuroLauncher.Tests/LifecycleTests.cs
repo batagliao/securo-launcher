@@ -82,6 +82,41 @@ public sealed class LifecycleTests : IDisposable
         Assert.DoesNotContain(docker.Calls, command => command.Arguments.Contains("up"));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task InspectionSamplesOnlyOwnedRunningContainersAndKeepsStatusWhenStatsFail(int statsExitCode)
+    {
+        var migrationId = new string('b', 64);
+        var unverifiedId = new string('c', 64);
+        StopCommands();
+        docker.Enqueue("ps", $"{ContainerId}\n{migrationId}");
+        docker.Enqueue("inspect", $"{Ownership(directory)}\n{Ownership(directory)}");
+        docker.Enqueue("config", Configuration);
+        docker.Enqueue("config");
+        docker.Enqueue("ps", ContainerId);
+        docker.Enqueue("inspect", """["securo_default",{}]""");
+        docker.Enqueue("ps", $$"""
+            {"ID":"{{ContainerId}}","Service":"db","State":"running","Health":"healthy"}
+            {"ID":"{{migrationId}}","Service":"migrate","State":"exited","ExitCode":0}
+            {"ID":"{{unverifiedId}}","Service":"backend","State":"running"}
+            """);
+        docker.Enqueue("stats", $$"""{"ID":"{{ContainerId}}","CPUPerc":"1.25%","MemUsage":"32MiB / 2GiB"}""", statsExitCode);
+
+        var status = await lifecycle.InspectAsync(settings, CancellationToken.None);
+
+        Assert.True(status.Active);
+        var database = Assert.Single(status.Services, service => service.Service == "db");
+        Assert.Equal("healthy", database.Status);
+        Assert.Equal(statsExitCode == 0 ? "1.25%" : "—", database.Cpu);
+        Assert.Equal(statsExitCode == 0 ? "32MiB / 2GiB" : "—", database.Memory);
+        Assert.All(status.Services.Where(service => service.Service != "db"), service => Assert.Equal("—", service.Cpu));
+        var command = Assert.Single(docker.Calls, call => call.Arguments.Contains("stats"));
+        Assert.Equal(["--context", "desktop-linux", "stats", "--no-stream", "--no-trunc", "--format", "json", ContainerId],
+            command.Arguments);
+        Assert.Empty(docker.Pending);
+    }
+
     [Fact]
     public async Task RejectsAnUnrelatedContainerWithTheSameProjectName()
     {
