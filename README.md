@@ -41,4 +41,13 @@ Install the .NET 10 SDK on Windows x64 and run from the repository root.
 
 The build script compiles the solution and runs the mocked lifecycle tests. The publish script first runs those checks, then writes the self-contained `artifacts\win-x64\SecuroLauncher.exe` and its SHA-256 checksum. Package restore requires access to NuGet or an equivalent package cache. The published executable includes .NET and WPF.
 
+GitHub Actions runs the Windows build and tests for pull requests targeting `main` and for pushes to `main`. A pushed launcher version tag builds, tests, and packages the tagged commit. After those steps pass, the workflow publishes the executable and checksum as GitHub release assets. A tag with a prerelease suffix creates a GitHub prerelease.
+
+Create a tag from the intended launcher commit on `main` when ready to publish. For example, from an up-to-date `main` checkout:
+
+```powershell
+git tag -a v0.1.0-preview.1 -m "Securo Launcher v0.1.0-preview.1"
+git push origin v0.1.0-preview.1
+```
+
 See [troubleshooting and the Windows validation checklist](docs/troubleshooting.md).
