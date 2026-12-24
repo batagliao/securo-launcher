@@ -325,6 +325,34 @@ public sealed class LifecycleTests : IDisposable
         Assert.Empty(docker.Pending);
     }
 
+    [Fact]
+    public async Task RestoreRejectsNonPostgresArchivesBeforeStartingDocker()
+    {
+        var file = Path.Combine(directory, "not-a-backup.dump");
+        await File.WriteAllTextAsync(file, "invalid dump");
+        var service = new SecuroLifecycle(docker, client, _ => Task.FromResult(false), () => false,
+            new ManagedDeployment(Path.Combine(directory, "managed"), client));
+
+        var error = await Assert.ThrowsAsync<LauncherException>(() =>
+            service.RestoreDatabaseAsync(new LauncherSettings(), file, new InlineProgress(progress), default));
+
+        Assert.Contains("custom-format backup", error.Message);
+        Assert.Empty(docker.Calls);
+    }
+
+    [Fact]
+    public async Task SwitchingDatabasesRequiresAPersistedVerifiedRestore()
+    {
+        var service = new SecuroLifecycle(docker, client, _ => Task.FromResult(false), () => false,
+            new ManagedDeployment(Path.Combine(directory, "managed"), client));
+
+        var error = await Assert.ThrowsAsync<LauncherException>(() =>
+            service.UseRestoredDatabaseAsync(new LauncherSettings(), new InlineProgress(progress), default));
+
+        Assert.Contains("no verified restore", error.Message);
+        Assert.Empty(docker.Calls);
+    }
+
     private Task<ProjectStatus> StartAsync() => lifecycle.StartAsync(settings, new InlineProgress(progress), default);
     private Task<StopResult> StopAsync(LauncherSettings options) =>
         lifecycle.StopAsync(options, new InlineProgress(progress), default);

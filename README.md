@@ -18,6 +18,12 @@ The launcher checks for a newer stable Securo release on launch. You can also se
 
 If the candidate cannot start after the backup is verified, the launcher stops the deployment, reports the backup path, and blocks regular startup so an older app cannot use a potentially migrated database. The previous Compose and image lock remain available for recovery. See [troubleshooting](docs/troubleshooting.md#securo-update-did-not-finish).
 
+## Restore a database backup
+
+In the managed deployment, choose **Restore to a new volume** and select a trusted PostgreSQL custom-format dump. The launcher restores into fresh Docker storage and verifies Securo’s schema, frontend, and API in an isolated network. A failed or canceled attempt leaves any created volume available for inspection. Retrying creates a fresh volume.
+
+Review the result before choosing **Use restored database**. This stops the managed project, selects the verified volume and compatible release, and leaves Securo stopped. Click **Start Securo** to open the restored database. The old database volume is retained. A database dump covers database records. Attachment files, external storage, and the encryption key from another installation are outside the dump.
+
 ## Existing Securo projects
 
 To use an existing project, open **Settings** and choose the folder containing its production Compose file. Leave the project name and URL blank for discovery, or enter the same custom project name already in Docker Desktop. This mode uses images already present in Docker.

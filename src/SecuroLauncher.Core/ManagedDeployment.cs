@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace SecuroLauncher.Core;
 
-public sealed class ManagedDeployment(string directory, HttpClient http)
+public sealed partial class ManagedDeployment(string directory, HttpClient http)
 {
     internal const string ProjectName = "securo-launcher-local";
     internal const string LockFile = "images.lock.yml";
@@ -89,7 +89,7 @@ public sealed class ManagedDeployment(string directory, HttpClient http)
 
         if (allowDownload && state.PendingBackup is not null)
             throw new LauncherException($"A Securo update did not finish. Startup is paused. Database backup: {state.PendingBackup}");
-        return await ResolveFilesAsync(settings, state.Release, state.Legacy, token);
+        return await ResolveFilesAsync(settings, state.Release, state.Legacy, token, state.DatabaseVolume);
     }
 
     internal async Task<SecuroUpdate?> FindUpdateAsync(CancellationToken token)
@@ -114,8 +114,10 @@ public sealed class ManagedDeployment(string directory, HttpClient http)
     }
 
     internal async Task<LauncherSettings> ResolveFilesAsync(LauncherSettings settings,
-        DeploymentRelease release, bool legacy, CancellationToken token)
+        DeploymentRelease release, bool legacy, CancellationToken token, string? databaseVolume = null)
     {
+        if (databaseVolume is not null && !IsRecoveryVolume(databaseVolume))
+            throw new LauncherException("The managed database volume name is invalid.");
         var folder = legacy ? Root : ReleaseFolder(release.Tag);
         var compose = Path.Combine(folder, ComposeFile);
         var imageLock = Path.Combine(folder, LockFile);
@@ -129,7 +131,8 @@ public sealed class ManagedDeployment(string directory, HttpClient http)
             InstallationDirectory = Root,
             ComposeFile = ComposeFile,
             ProjectName = ProjectName,
-            ManagedComposeDirectory = folder
+            ManagedComposeDirectory = folder,
+            ManagedDatabaseVolume = databaseVolume
         };
     }
 
@@ -173,5 +176,6 @@ public sealed class ManagedDeployment(string directory, HttpClient http)
 
     internal sealed record DeploymentRelease(string Tag, string ComposeHash, string Backend, string Frontend);
     internal sealed record DeploymentState(DeploymentRelease Release, bool Legacy = false, string? PendingBackup = null,
-        bool Initializing = false);
+        bool Initializing = false, string? DatabaseVolume = null, string? PreviousDatabaseVolume = null,
+        DeploymentRelease? RecoveryRelease = null, bool RecoveryLegacy = false);
 }

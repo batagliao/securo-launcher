@@ -15,6 +15,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
     private CancellationTokenSource? operation;
     private ProjectStatus? project;
     private bool starting;
+    private bool restoring;
     private bool mayBeActive;
     private bool busy;
     private bool checkingForUpdate;
@@ -40,12 +41,16 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         {
             operation?.Cancel();
             return Task.CompletedTask;
-        }, () => starting);
+        }, () => starting || restoring);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public LauncherSettings Settings { get; private set; } = new();
     public bool Busy => busy;
+    public bool CanRestore => Settings.IsManaged && !Busy;
+    public bool CanUseRestoredDatabase => CanRestore && Recovery.VerifiedRestore is not null;
+    public string CancelLabel => restoring ? "Cancel restore" : "Cancel startup";
+    public DatabaseRecoveryInfo Recovery { get; private set; } = new(null, null);
     public bool CanCheckForUpdates => Settings.IsManaged && !Busy && !checkingForUpdate;
     public SecuroUpdate? AvailableUpdate { get; private set; }
     public bool HasUpdate => AvailableUpdate is not null;
@@ -72,6 +77,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             else
                 ApplyStatus(await lifecycle.InspectAsync(Settings, token));
         });
+        await RefreshRecoveryInfoAsync();
         await CheckForUpdatesAsync(manual: false);
     }
 
@@ -118,11 +124,47 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
             return;
         DismissUpdate();
         var ready = await lifecycle.ApplyUpdateAsync(Settings, update, new Progress<string>(Report), token);
+        Recovery = new DatabaseRecoveryInfo(null, null);
         ApplyStatus(ready);
         Report($"Securo {update.AvailableTag} is ready.");
         if (Settings.OpenBrowser)
             OpenBrowser();
     });
+
+    public Task RestoreAsync(string fileName) => ExecuteAsync(async token =>
+    {
+        restoring = true;
+        Notify();
+        try
+        {
+            var restore = await lifecycle.RestoreDatabaseAsync(Settings, fileName, new Progress<string>(Report), token);
+            Recovery = Recovery with { VerifiedRestore = restore };
+            Report($"Verified the backup in {restore.Volume}. Choose Use restored database to switch.");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            Report("Restore canceled. Choose the backup again to retry in a fresh volume.");
+        }
+        finally
+        {
+            restoring = false;
+        }
+    });
+
+    public Task RefreshRecoveryInfoAsync() => ExecuteAsync(RefreshRecoveryAsync);
+
+    public Task UseRestoredDatabaseAsync() => ExecuteAsync(async token =>
+    {
+        var activation = await lifecycle.UseRestoredDatabaseAsync(Settings, new Progress<string>(Report), token);
+        Recovery = new DatabaseRecoveryInfo(null, null);
+        AvailableUpdate = null;
+        mayBeActive = false;
+        project = null;
+        Report($"Selected {activation.ActiveVolume}. Original database volume: {activation.PreviousVolume}. Click Start Securo to open the restored database.");
+    });
+
+    private async Task RefreshRecoveryAsync(CancellationToken token) =>
+        Recovery = await lifecycle.GetRecoveryInfoAsync(Settings, token);
 
     public Task SaveAsync(LauncherSettings settings) => ExecuteAsync(async token =>
     {
@@ -146,6 +188,7 @@ internal sealed class LauncherViewModel : INotifyPropertyChanged
         await store.SaveAsync(settings);
         Settings = settings;
         AvailableUpdate = null;
+        await RefreshRecoveryAsync(token);
         project = validated;
         SetTheme();
         Report("Settings saved.");

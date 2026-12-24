@@ -17,9 +17,9 @@ Open **Diagnostic log** for launcher events. For individual container errors, op
 
 ## Securo update did not finish
 
-If the launcher shows a database backup path after an unsuccessful update, inspect the `migrate`, `backend`, and `db` services for the managed project in Docker Desktop. The launcher records the interrupted update under `%LOCALAPPDATA%\SecuroLauncher\deployment\release.json` and pauses regular startup. The named volumes, release configuration files, and PostgreSQL archive are available for recovery.
+If the launcher shows a database backup path after an unsuccessful update, select **Restore to a new volume**. The file picker suggests the update backup. For updates performed by a launcher with recovery support, the restore uses the release that was installed before the update.
 
-The archive in `deployment\upgrade-backups` contains the Securo database as it existed before the update. Inspect and test restoration into a separate database with `pg_restore` before making changes to the original deployment. Attachments and other files remain in their existing Docker volumes.
+The archive in `deployment\upgrade-backups` contains the Securo database as it existed before the update. After the restore passes verification, **Use restored database** selects it for the next startup and records the previous volume in `deployment\release.json`. Attachments and other files remain in their existing Docker volumes. An archive from a different installation may need a separate copy of its attachments and compatible encryption settings.
 
 If preparation fails before any upgrade starts, correct the reported issue, then start the installed release or check for updates again.
 
